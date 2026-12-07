@@ -42,7 +42,8 @@ export default function SubmitOfferModal({
 
     const newOffer = {
       id: `OFF-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-      lotId: lot.id,
+      lotId: lot.lotId || lot.id || lot.lot_id,
+      lotDbId: lot.dbId || lot.id,
       recyclerId: currentRecycler?.id || currentRecycler?._id || "",
       recyclerName: recyclerFacilityName,
       recyclerVerified: true,

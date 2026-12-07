@@ -26,3 +26,11 @@ export function generateReceiptId() {
 export function generateEventId() {
   return `EVT-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 }
+
+/**
+ * Checks if a string conforms to the standard UUID format.
+ * Prevents PostgreSQL 22P02 "invalid input syntax for type uuid" error when querying.
+ */
+export function isUUID(str) {
+  return typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
+}

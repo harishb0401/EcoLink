@@ -1,5 +1,5 @@
 import { supabase } from '../config/supabase.js';
-import { generateLotId, generateEventId } from '../utils/generateId.js';
+import { generateLotId, generateEventId, isUUID } from '../utils/generateId.js';
 import { classifyEWaste, calculateFairPriceRange } from '../services/pricingService.js';
 import { matchLotsToRecycler } from '../services/matchingService.js';
 
@@ -220,7 +220,8 @@ export async function createWasteLot(req, res, next) {
           message: 'Lot already synchronized (idempotent)',
           data: {
             ...existingLot,
-            id: existingLot.id,
+            id: existingLot.lot_id,
+            dbId: existingLot.id,
             lotId: existingLot.lot_id,
             material: existingLot.material_type,
             location: existingLot.location,
@@ -344,7 +345,8 @@ export async function createWasteLot(req, res, next) {
       success: true,
       data: {
         ...newLot,
-        id: newLot.id,
+        id: newLot.lot_id,
+        dbId: newLot.id,
         lotId: newLot.lot_id,
         material: newLot.material_type,
         location: newLot.location,
@@ -570,8 +572,15 @@ export async function getWasteLotById(req, res, next) {
     if (!supabase) return res.status(500).json({ success: false, message: 'Database client is unavailable' });
 
     const { lotId } = req.params;
+    if (!lotId || typeof lotId !== 'string' || !lotId.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Waste lot ID is required' });
+    }
 
-    // Support lookup by UUID or human lot_id (EWL-... or REQ-...)
+    const cleanLotId = lotId.trim();
+    const isLotUUID = isUUID(cleanLotId);
+
+    // 1. Fetch the waste lot: First attempt joined query for complete related models
+    let lot = null;
     let query = supabase
       .from('waste_lots')
       .select(`
@@ -581,20 +590,54 @@ export async function getWasteLotById(req, res, next) {
         profiles!waste_lots_collector_id_fkey(full_name, email, phone, location)
       `);
 
-    const isHumanId = lotId.includes('-') && (lotId.startsWith('REQ-') || lotId.startsWith('EWL-'));
-    const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lotId);
-
-    if (isHumanId) {
-      query = query.eq('lot_id', lotId);
-    } else if (isUUID) {
-      query = query.or(`id.eq.${lotId},lot_id.eq.${lotId}`);
+    if (isLotUUID) {
+      query = query.or(`id.eq.${cleanLotId},lot_id.eq.${cleanLotId}`);
     } else {
-      query = query.eq('lot_id', lotId);
+      query = query.eq('lot_id', cleanLotId);
     }
 
-    const { data: lot, error: lotErr } = await query.maybeSingle();
+    const { data: joinedData, error: joinErr } = await query.maybeSingle();
 
-    if (lotErr || !lot) {
+    if (!joinErr && joinedData) {
+      lot = joinedData;
+    } else {
+      if (joinErr) {
+        console.warn('getWasteLotById joined query failed (using direct query fallback):', joinErr.message);
+      }
+      // Fallback: Query waste_lots directly without complex joins
+      let directQuery = supabase.from('waste_lots').select('*');
+      if (isLotUUID) {
+        directQuery = directQuery.or(`id.eq.${cleanLotId},lot_id.eq.${cleanLotId}`);
+      } else {
+        directQuery = directQuery.eq('lot_id', cleanLotId);
+      }
+
+      const { data: directLot, error: directErr } = await directQuery.maybeSingle();
+      if (directErr) {
+        console.error('Database error in getWasteLotById direct fallback:', directErr.message);
+      }
+      if (!directLot) {
+        return res.status(404).json({ success: false, message: 'Waste lot not found' });
+      }
+
+      // Safely fetch relations in parallel
+      const [timelineRes, offersRes, profileRes] = await Promise.all([
+        supabase.from('lot_timeline').select('*').eq('lot_id', directLot.id).catch(() => ({ data: [] })),
+        supabase.from('offers').select('*').eq('lot_id', directLot.id).catch(() => ({ data: [] })),
+        directLot.collector_id
+          ? supabase.from('profiles').select('full_name, email, phone, location').eq('id', directLot.collector_id).maybeSingle().catch(() => ({ data: null }))
+          : Promise.resolve({ data: null })
+      ]);
+
+      lot = {
+        ...directLot,
+        lot_timeline: timelineRes?.data || [],
+        offers: offersRes?.data || [],
+        profiles: profileRes?.data || null
+      };
+    }
+
+    if (!lot) {
       return res.status(404).json({ success: false, message: 'Waste lot not found' });
     }
 
@@ -670,21 +713,25 @@ export async function getWasteLotOffers(req, res, next) {
     if (!supabase) return res.status(500).json({ success: false, message: 'Database client is unavailable' });
 
     const { lotId } = req.params;
+    if (!lotId || typeof lotId !== 'string' || !lotId.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Waste lot ID is required' });
+    }
 
-    // Find the lot
+    const cleanLotId = lotId.trim();
+    const isLotUUID = isUUID(cleanLotId);
+
+    // Find the lot safely
     let lotQuery = supabase.from('waste_lots').select('id, lot_id, collector_id');
-    if (lotId.startsWith('REQ-') || lotId.startsWith('EWL-')) {
-      lotQuery = lotQuery.eq('lot_id', lotId);
+    if (isLotUUID) {
+      lotQuery = lotQuery.or(`id.eq.${cleanLotId},lot_id.eq.${cleanLotId}`);
     } else {
-      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lotId);
-      if (isUUID) {
-        lotQuery = lotQuery.or(`id.eq.${lotId},lot_id.eq.${lotId}`);
-      } else {
-        lotQuery = lotQuery.eq('lot_id', lotId);
-      }
+      lotQuery = lotQuery.eq('lot_id', cleanLotId);
     }
 
     const { data: lot, error: lotErr } = await lotQuery.maybeSingle();
+    if (lotErr) {
+      console.error('Database error in getWasteLotOffers:', lotErr.message);
+    }
     if (lotErr || !lot) {
       return res.status(404).json({ success: false, message: 'Waste lot not found' });
     }
@@ -753,15 +800,24 @@ export async function cancelWasteLot(req, res, next) {
     if (!supabase) return res.status(500).json({ success: false, message: 'Database client is unavailable' });
 
     const { lotId } = req.params;
+    if (!lotId || typeof lotId !== 'string' || !lotId.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Waste lot ID is required' });
+    }
+
+    const cleanLotId = lotId.trim();
+    const isLotUUID = isUUID(cleanLotId);
 
     let lotQuery = supabase.from('waste_lots').select('*');
-    if (lotId.startsWith('REQ-')) {
-      lotQuery = lotQuery.eq('lot_id', lotId);
+    if (isLotUUID) {
+      lotQuery = lotQuery.or(`id.eq.${cleanLotId},lot_id.eq.${cleanLotId}`);
     } else {
-      lotQuery = lotQuery.or(`id.eq.${lotId},lot_id.eq.${lotId}`);
+      lotQuery = lotQuery.eq('lot_id', cleanLotId);
     }
 
     const { data: lot, error: lotErr } = await lotQuery.maybeSingle();
+    if (lotErr) {
+      console.error('Database error in cancelWasteLot:', lotErr.message);
+    }
     if (lotErr || !lot) {
       return res.status(404).json({ success: false, message: 'Waste lot not found' });
     }

@@ -1,5 +1,5 @@
 import { supabase } from '../config/supabase.js';
-import { generateOfferId } from '../utils/generateId.js';
+import { generateOfferId, isUUID } from '../utils/generateId.js';
 import { evaluateOfferFairPrice, calculateFairPriceRange } from '../services/pricingService.js';
 import { computeDistanceBetween } from '../services/matchingService.js';
 import { acceptOfferAtomic } from '../services/transactionService.js';
@@ -48,15 +48,26 @@ export async function createOffer(req, res, next) {
       });
     }
 
-    // 2. Find the target waste lot
+    // 2. Find the target waste lot safely
+    if (!lotId || typeof lotId !== 'string' || !lotId.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Waste lot ID is required' });
+    }
+
+    const cleanLotId = lotId.trim();
+    const isLotUUID = isUUID(cleanLotId);
+
     let lotQuery = supabase.from('waste_lots').select('*');
-    if (typeof lotId === 'string' && lotId.startsWith('REQ-')) {
-      lotQuery = lotQuery.eq('lot_id', lotId);
+    if (isLotUUID) {
+      lotQuery = lotQuery.or(`id.eq.${cleanLotId},lot_id.eq.${cleanLotId}`);
     } else {
-      lotQuery = lotQuery.or(`id.eq.${lotId},lot_id.eq.${lotId}`);
+      // Human-readable lot_id (e.g. EWL-2026-XXXXXX, REQ-2026-XXXXXX, LOT-...)
+      lotQuery = lotQuery.eq('lot_id', cleanLotId);
     }
 
     const { data: lot, error: lotErr } = await lotQuery.maybeSingle();
+    if (lotErr) {
+      console.error('Database error finding waste lot in createOffer:', lotErr.message);
+    }
     if (lotErr || !lot) {
       return res.status(404).json({ success: false, message: 'Waste lot not found' });
     }
@@ -212,14 +223,18 @@ export async function acceptOffer(req, res, next) {
 
     const collectorId = req.user.id;
     const { offerId } = req.params;
+    if (!offerId || typeof offerId !== 'string' || !offerId.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Offer ID is required' });
+    }
 
-    // Resolve offer database ID if passed as OFF-2026-XXXX
-    let targetOfferId = offerId;
-    if (offerId.startsWith('OFF-')) {
+    const cleanOfferId = offerId.trim();
+    // Resolve offer database ID if passed as human offer_id (e.g. OFF-2026-XXXX)
+    let targetOfferId = cleanOfferId;
+    if (!isUUID(cleanOfferId)) {
       const { data: offRec } = await supabase
         .from('offers')
         .select('id')
-        .eq('offer_id', offerId)
+        .eq('offer_id', cleanOfferId)
         .maybeSingle();
 
       if (offRec) {

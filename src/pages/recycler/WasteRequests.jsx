@@ -58,7 +58,7 @@ export default function WasteRequests({
   // Handle lotIdParam and actionParam deep-linking
   useEffect(() => {
     if (lotIdParam && materialLots.length > 0) {
-      const match = materialLots.find(l => (l.id === lotIdParam || l.lotId === lotIdParam || l.lot_id === lotIdParam));
+      const match = materialLots.find(l => (l.id === lotIdParam || l.lotId === lotIdParam || l.lot_id === lotIdParam || l.dbId === lotIdParam));
       if (match) {
         if (actionParam === 'bid') {
           handleOpenBid(match);

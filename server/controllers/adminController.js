@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js';
+import { isUUID } from '../utils/generateId.js';
 import { verifyRecyclerFacility, rejectRecyclerFacility } from '../services/verificationService.js';
 
 /**
@@ -320,12 +321,16 @@ export async function cancelAbnormalOffer(req, res, next) {
     if (!supabase) return res.status(500).json({ success: false, message: 'Database client is unavailable' });
 
     const { id } = req.params;
+    if (!id || typeof id !== 'string' || !id.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Offer ID is required' });
+    }
 
+    const cleanOfferId = id.trim();
     let query = supabase.from('offers').update({ status: 'CANCELLED', updated_at: new Date().toISOString() });
-    if (id.startsWith('OFF-')) {
-      query = query.eq('offer_id', id);
+    if (isUUID(cleanOfferId)) {
+      query = query.or(`id.eq.${cleanOfferId},offer_id.eq.${cleanOfferId}`);
     } else {
-      query = query.or(`id.eq.${id},offer_id.eq.${id}`);
+      query = query.eq('offer_id', cleanOfferId);
     }
 
     const { data: cancelledOffer, error: cErr } = await query.select().single();

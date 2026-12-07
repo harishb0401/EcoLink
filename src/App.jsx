@@ -188,8 +188,14 @@ export default function App() {
       });
 
       // Update state with authoritative backend lot or local offline lot
-      setMaterialLots(prev => [createdLot, ...prev]);
-      return createdLot;
+      const normalizedLot = {
+        ...createdLot,
+        id: createdLot.lot_id || createdLot.lotId || createdLot.id,
+        lotId: createdLot.lot_id || createdLot.lotId || createdLot.id,
+        dbId: createdLot.dbId || createdLot.id
+      };
+      setMaterialLots(prev => [normalizedLot, ...prev]);
+      return normalizedLot;
     } catch (err) {
       console.error('Failed to create waste lot:', err);
       throw err;
@@ -199,8 +205,9 @@ export default function App() {
   // Recycler Workflow: Submit Price Offer on Collector Request
   const handleSubmitOffer = async (newOfferData) => {
     try {
+      const targetLotId = newOfferData.lotId || newOfferData.id;
       const createdOffer = await offerService.submitOffer({
-        lotId: newOfferData.lotId,
+        lotId: targetLotId,
         ratePerKg: newOfferData.pricePerUnit || newOfferData.ratePerKg,
         pricePerUnit: newOfferData.pricePerUnit || newOfferData.ratePerKg,
         pickupDate: newOfferData.proposedPickupDate || newOfferData.pickupDate,
@@ -220,7 +227,8 @@ export default function App() {
   // Collector Workflow: Accept One Recycler Offer (Atomic backend transaction)
   const handleAcceptOffer = async (acceptPayload) => {
     try {
-      const result = await offerService.acceptOffer(acceptPayload.offerId);
+      const targetOfferId = typeof acceptPayload === 'string' ? acceptPayload : (acceptPayload.offerId || acceptPayload.id);
+      const result = await offerService.acceptOffer(targetOfferId);
       // Refresh live state from database
       await refreshAppData();
       return result;

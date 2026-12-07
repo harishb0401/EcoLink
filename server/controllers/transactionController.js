@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js';
+import { isUUID } from '../utils/generateId.js';
 
 /**
  * Get Current User's Transactions (Collector or Recycler)
@@ -90,10 +91,15 @@ export async function getTransactionById(req, res, next) {
         )
       `);
 
-    if (transactionId.startsWith('TXN-')) {
-      query = query.eq('transaction_id', transactionId);
+    if (!transactionId || typeof transactionId !== 'string' || !transactionId.trim()) {
+      return res.status(400).json({ success: false, message: 'Valid Transaction ID is required' });
+    }
+
+    const cleanTxId = transactionId.trim();
+    if (isUUID(cleanTxId)) {
+      query = query.or(`id.eq.${cleanTxId},transaction_id.eq.${cleanTxId}`);
     } else {
-      query = query.or(`id.eq.${transactionId},transaction_id.eq.${transactionId}`);
+      query = query.eq('transaction_id', cleanTxId);
     }
 
     const { data: tx, error: txErr } = await query.maybeSingle();

@@ -33,13 +33,19 @@ export default function RequestDetails({
 
   // Match from props if available
   const allLots = materialLots || [];
-  const propLot = allLots.find(l => l.id === currentId || l.lotId === currentId || l.lot_id === currentId);
+  const propLot = allLots.find(l => l.id === currentId || l.lotId === currentId || l.lot_id === currentId || l.dbId === currentId);
 
   useEffect(() => {
     let isMounted = true;
     if (propLot) {
       setLocalLot(propLot);
-      const propOffers = (offers || []).filter(o => o.lotId === propLot.id || o.lotId === propLot.lotId || o.lotId === currentId);
+      const propOffers = (offers || []).filter(o => 
+        o.lotId === propLot.id || 
+        o.lotId === propLot.lotId || 
+        o.lotId === propLot.lot_id || 
+        o.lotId === propLot.dbId || 
+        o.lotId === currentId
+      );
       if (propOffers.length > 0) {
         setLocalOffers(propOffers);
       } else {
@@ -68,7 +74,14 @@ export default function RequestDetails({
   }, [currentId, propLot, offers]);
 
   const request = localLot || propLot;
-  const requestOffers = localOffers.length > 0 ? localOffers : (offers || []).filter(o => o.lotId === request?.id || o.lotId === request?.lotId);
+  const requestOffers = localOffers.length > 0 
+    ? localOffers 
+    : (offers || []).filter(o => 
+        o.lotId === request?.id || 
+        o.lotId === request?.lotId || 
+        o.lotId === request?.lot_id || 
+        o.lotId === request?.dbId
+      );
 
   const [selectedOfferForReview, setSelectedOfferForReview] = useState(null);
   const [acceptedOfferId, setAcceptedOfferId] = useState(null);
@@ -129,8 +142,9 @@ export default function RequestDetails({
     try {
       if (onAcceptOffer) {
         await onAcceptOffer({
-          requestId: request.id || request.lotId,
-          offerId: offer.id || offer.offerId,
+          requestId: request.lotId || request.lot_id || request.id,
+          lotId: request.dbId || request.id || request.lotId,
+          offerId: offer.dbId || offer.offerId || offer.id,
           recyclerId: offer.recyclerId,
           recyclerName: offer.recyclerName,
           agreedPricePerUnit: offer.pricePerUnit || offer.ratePerKg,

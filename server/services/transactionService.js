@@ -1,5 +1,5 @@
 import { supabase } from '../config/supabase.js';
-import { generateTransactionId, generateReceiptId } from '../utils/generateId.js';
+import { generateTransactionId, generateReceiptId, isUUID } from '../utils/generateId.js';
 
 /**
  * Handles atomic offer acceptance, competing offer rejection, status updates,
@@ -10,18 +10,41 @@ export async function acceptOfferAtomic({ collectorId, offerId }) {
     throw new Error('Supabase client is not configured');
   }
 
+  if (!offerId || typeof offerId !== 'string' || !offerId.trim()) {
+    throw new Error('Valid Offer ID is required');
+  }
+
+  const cleanOfferId = offerId.trim();
+  const isOfferUUID = isUUID(cleanOfferId);
+
   // 1. Fetch the offer to retrieve the lot_id
-  const { data: offer, error: offerErr } = await supabase
-    .from('offers')
-    .select('*, waste_lots(*)')
-    .eq('id', offerId)
-    .single();
+  let offerQuery = supabase.from('offers').select('*');
+  if (isOfferUUID) {
+    offerQuery = offerQuery.or(`id.eq.${cleanOfferId},offer_id.eq.${cleanOfferId}`);
+  } else {
+    offerQuery = offerQuery.eq('offer_id', cleanOfferId);
+  }
+
+  const { data: offer, error: offerErr } = await offerQuery.maybeSingle();
 
   if (offerErr || !offer) {
     throw new Error('Offer not found');
   }
 
-  const lot = offer.waste_lots;
+  // 2. Fetch the associated waste lot directly using the foreign key offer.lot_id
+  let lot = null;
+  if (offer.lot_id) {
+    const { data: directLot, error: lotErr } = await supabase
+      .from('waste_lots')
+      .select('*')
+      .eq('id', offer.lot_id)
+      .maybeSingle();
+
+    if (!lotErr && directLot) {
+      lot = directLot;
+    }
+  }
+
   if (!lot) {
     throw new Error('Associated waste lot not found');
   }
